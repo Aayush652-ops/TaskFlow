@@ -1,4 +1,5 @@
 const express = require('express');
+const { testConnection } = require('./db');
 
 const app = express();
 const PORT = 5000;
@@ -14,11 +15,25 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-app.listen(PORT, (error) => {
-  // Express 5 passes startup errors (e.g. port already in use) to this callback
-  if (error) {
-    throw error;
+async function startServer() {
+  // Verify the database is reachable before accepting requests
+  try {
+    const time = await testConnection();
+    console.log(`PostgreSQL connected (server time: ${time.toISOString()})`);
+  } catch (error) {
+    console.error('Failed to connect to PostgreSQL:', error.message);
+    console.error('Check the DB_* values in backend/.env and that PostgreSQL is running.');
+    process.exit(1);
   }
 
-  console.log(`TaskFlow server is running on http://localhost:${PORT}`);
-});
+  app.listen(PORT, (error) => {
+    // Express 5 passes startup errors (e.g. port already in use) to this callback
+    if (error) {
+      throw error;
+    }
+
+    console.log(`TaskFlow server is running on http://localhost:${PORT}`);
+  });
+}
+
+startServer();
