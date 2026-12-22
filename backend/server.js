@@ -1,5 +1,5 @@
 const express = require('express');
-const { testConnection } = require('./db');
+const { pool, testConnection } = require('./db');
 
 const app = express();
 const PORT = 5000;
@@ -13,6 +13,27 @@ app.get('/api/health', (req, res) => {
     success: true,
     message: 'TaskFlow API is running',
   });
+});
+
+// Fetch all tasks
+app.get('/api/tasks', async (req, res) => {
+  try {
+    const result = await pool.query('SELECT * FROM tasks');
+
+    res.status(200).json({
+      success: true,
+      count: result.rows.length,
+      tasks: result.rows,
+    });
+  } catch (error) {
+    // Log details server-side only; never send them to the client
+    console.error('Failed to fetch tasks:', error.message);
+
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch tasks',
+    });
+  }
 });
 
 async function startServer() {
