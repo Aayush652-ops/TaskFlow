@@ -1,5 +1,9 @@
 require('dotenv').config();
-const { Pool } = require('pg');
+const { Pool, types } = require('pg');
+
+// Return DATE columns (OID 1082) as plain 'YYYY-MM-DD' strings. By default pg turns them
+// into JS Dates at local midnight, which serialise to UTC and can shift the calendar day.
+types.setTypeParser(1082, (value) => value);
 
 // A pool keeps a set of reusable connections instead of opening a new one per query
 const pool = new Pool({
