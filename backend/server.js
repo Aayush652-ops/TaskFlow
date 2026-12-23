@@ -112,6 +112,102 @@ app.post('/api/tasks', async (req, res) => {
   }
 });
 
+// Columns a client may change. Only these names are ever placed into the SQL text.
+const UPDATABLE_FIELDS = ['title', 'description', 'priority', 'status', 'due_date'];
+
+// Update one or more fields of a task
+app.patch('/api/tasks/:id', async (req, res) => {
+  const badRequest = (message) => res.status(400).json({ success: false, message });
+
+  // id is an INTEGER column: accept only positive whole numbers that fit in 32 bits
+  const { id } = req.params;
+  if (!/^[1-9]\d*$/.test(id) || Number(id) > 2147483647) {
+    return badRequest('id must be a positive integer');
+  }
+
+  const body = req.body;
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return badRequest('Request body must be a JSON object');
+  }
+
+  const keys = Object.keys(body);
+  if (keys.length === 0) {
+    return badRequest('Request body must contain at least one field to update');
+  }
+
+  const unsupported = keys.filter((key) => !UPDATABLE_FIELDS.includes(key));
+  if (unsupported.length > 0) {
+    return badRequest(
+      `Unsupported field(s): ${unsupported.join(', ')}. Allowed: ${UPDATABLE_FIELDS.join(', ')}`
+    );
+  }
+
+  const { title, description, priority, status, due_date } = body;
+
+  // Only fields present in the body are validated; null clears description and due_date
+  if ('title' in body && (typeof title !== 'string' || title.trim() === '')) {
+    return badRequest('title must be a non-empty string');
+  }
+  if ('title' in body && title.trim().length > 255) {
+    return badRequest('title must be 255 characters or fewer');
+  }
+  if ('description' in body && description !== null && typeof description !== 'string') {
+    return badRequest('description must be a string or null');
+  }
+  if ('priority' in body && !VALID_PRIORITIES.includes(priority)) {
+    return badRequest(`priority must be one of: ${VALID_PRIORITIES.join(', ')}`);
+  }
+  if ('status' in body && !VALID_STATUSES.includes(status)) {
+    return badRequest(`status must be one of: ${VALID_STATUSES.join(', ')}`);
+  }
+  if (
+    'due_date' in body &&
+    due_date !== null &&
+    (typeof due_date !== 'string' || !isValidDateString(due_date))
+  ) {
+    return badRequest('due_date must be a valid date in YYYY-MM-DD format or null');
+  }
+
+  // Build "column = $n" pieces by looping over the whitelist, never over client keys,
+  // so column names come only from the constant above. Values go in a parallel array.
+  const assignments = [];
+  const values = [];
+
+  for (const field of UPDATABLE_FIELDS) {
+    if (field in body) {
+      values.push(field === 'title' ? title.trim() : body[field]);
+      assignments.push(`${field} = $${values.length}`);
+    }
+  }
+
+  assignments.push('updated_at = CURRENT_TIMESTAMP');
+  values.push(Number(id));
+
+  try {
+    const result = await pool.query(
+      `UPDATE tasks SET ${assignments.join(', ')} WHERE id = $${values.length} RETURNING *`,
+      values
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({ success: false, message: 'Task not found' });
+    }
+
+    res.status(200).json({
+      success: true,
+      task: result.rows[0],
+    });
+  } catch (dbError) {
+    // Log details server-side only; never send them to the client
+    console.error('Failed to update task:', dbError.message);
+
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update task',
+    });
+  }
+});
+
 async function startServer() {
   // Verify the database is reachable before accepting requests
   try {
