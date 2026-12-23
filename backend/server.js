@@ -208,6 +208,38 @@ app.patch('/api/tasks/:id', async (req, res) => {
   }
 });
 
+// Delete a task
+app.delete('/api/tasks/:id', async (req, res) => {
+  // id is an INTEGER column: accept only positive whole numbers that fit in 32 bits
+  const { id } = req.params;
+  if (!/^[1-9]\d*$/.test(id) || Number(id) > 2147483647) {
+    return res.status(400).json({ success: false, message: 'id must be a positive integer' });
+  }
+
+  try {
+    const result = await pool.query('DELETE FROM tasks WHERE id = $1 RETURNING *', [Number(id)]);
+
+    // No row came back, so no task had this id
+    if (result.rowCount === 0) {
+      return res.status(404).json({ success: false, message: 'Task not found' });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Task deleted successfully',
+      task: result.rows[0],
+    });
+  } catch (dbError) {
+    // Log details server-side only; never send them to the client
+    console.error('Failed to delete task:', dbError.message);
+
+    res.status(500).json({
+      success: false,
+      message: 'Failed to delete task',
+    });
+  }
+});
+
 async function startServer() {
   // Verify the database is reachable before accepting requests
   try {
