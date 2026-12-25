@@ -1,5 +1,14 @@
 const express = require('express');
 const { pool, testConnection } = require('./db');
+const {
+  TASK_FIELDS,
+  parsePositiveInt,
+  hasNullChar,
+  validateStatus,
+  validatePriority,
+  validateTaskBody,
+} = require('./validation');
+const { sendError, sendServerError, notFoundHandler, errorHandler } = require('./errors');
 
 const app = express();
 const PORT = 5000;
@@ -15,9 +24,6 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-const VALID_PRIORITIES = ['Low', 'Medium', 'High'];
-const VALID_STATUSES = ['Todo', 'In Progress', 'Completed'];
-
 // Sort options a client may request, mapped to the SQL they stand for. Only these
 // constants (never client input) are placed into the ORDER BY clause.
 const SORT_COLUMNS = {
@@ -31,14 +37,9 @@ const LIST_PARAMS = ['search', 'status', 'priority', 'sortBy', 'order', 'page', 
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 100;
 
-// Returns the number if value is a whole number from 1 to max, otherwise null
-function parsePositiveInt(value, max) {
-  return /^[1-9]\d*$/.test(value) && Number(value) <= max ? Number(value) : null;
-}
-
 // Fetch tasks, with optional search, filtering, sorting and pagination
 app.get('/api/tasks', async (req, res) => {
-  const badRequest = (message) => res.status(400).json({ success: false, message });
+  const badRequest = (message) => sendError(res, 400, message);
 
   // A repeated parameter (?status=Todo&status=Completed) arrives as an array
   const repeated = LIST_PARAMS.find((name) => Array.isArray(req.query[name]));
@@ -56,15 +57,14 @@ app.get('/api/tasks', async (req, res) => {
     limit = String(DEFAULT_LIMIT),
   } = req.query;
 
-  // PostgreSQL text cannot contain the NUL character
-  if (search !== undefined && search.includes('\0')) {
+  if (search !== undefined && hasNullChar(search)) {
     return badRequest('search contains an invalid character');
   }
-  if (status !== undefined && !VALID_STATUSES.includes(status)) {
-    return badRequest(`status must be one of: ${VALID_STATUSES.join(', ')}`);
-  }
-  if (priority !== undefined && !VALID_PRIORITIES.includes(priority)) {
-    return badRequest(`priority must be one of: ${VALID_PRIORITIES.join(', ')}`);
+  const filterError =
+    (status !== undefined && validateStatus(status)) ||
+    (priority !== undefined && validatePriority(priority));
+  if (filterError) {
+    return badRequest(filterError);
   }
   // Object.hasOwn keeps inherited names such as "constructor" out
   if (!Object.hasOwn(SORT_COLUMNS, sortBy)) {
@@ -131,57 +131,18 @@ app.get('/api/tasks', async (req, res) => {
       },
     });
   } catch (error) {
-    // Log details server-side only; never send them to the client
-    console.error('Failed to fetch tasks:', error.message);
-
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch tasks',
-    });
+    sendServerError(res, error, 'Failed to fetch tasks');
   }
 });
 
-// True only for a real calendar date written as YYYY-MM-DD (rejects e.g. 2026-02-30)
-function isValidDateString(value) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) {
-    return false;
-  }
-
-  const [year, month, day] = match.slice(1).map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-
-  return (
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-  );
-}
-
 // Create a task
 app.post('/api/tasks', async (req, res) => {
-  // req.body is undefined when no JSON body was sent
-  const { title, description, priority, status, due_date } = req.body || {};
-
-  let error = null;
-
-  if (typeof title !== 'string' || title.trim() === '') {
-    error = 'title is required and must be a non-empty string';
-  } else if (title.trim().length > 255) {
-    error = 'title must be 255 characters or fewer';
-  } else if (description != null && typeof description !== 'string') {
-    error = 'description must be a string';
-  } else if (priority != null && !VALID_PRIORITIES.includes(priority)) {
-    error = `priority must be one of: ${VALID_PRIORITIES.join(', ')}`;
-  } else if (status != null && !VALID_STATUSES.includes(status)) {
-    error = `status must be one of: ${VALID_STATUSES.join(', ')}`;
-  } else if (due_date != null && (typeof due_date !== 'string' || !isValidDateString(due_date))) {
-    error = 'due_date must be a valid date in YYYY-MM-DD format';
-  }
-
+  const error = validateTaskBody(req.body);
   if (error) {
-    return res.status(400).json({ success: false, message: error });
+    return sendError(res, 400, error);
   }
+
+  const { title, description, priority, status, due_date } = req.body;
 
   try {
     // Values travel separately from the SQL text, so input can never alter the query.
@@ -204,70 +165,25 @@ app.post('/api/tasks', async (req, res) => {
       task: result.rows[0],
     });
   } catch (dbError) {
-    // Log details server-side only; never send them to the client
-    console.error('Failed to create task:', dbError.message);
-
-    res.status(500).json({
-      success: false,
-      message: 'Failed to create task',
-    });
+    sendServerError(res, dbError, 'Failed to create task');
   }
 });
 
-// Columns a client may change. Only these names are ever placed into the SQL text.
-const UPDATABLE_FIELDS = ['title', 'description', 'priority', 'status', 'due_date'];
+// Runs before any route that has :id, so each one can rely on a valid id
+app.param('id', (req, res, next, id) => {
+  // id is an INTEGER column: accept only positive whole numbers that fit in 32 bits
+  if (parsePositiveInt(id) === null) {
+    return sendError(res, 400, 'id must be a positive integer');
+  }
+  next();
+});
 
 // Update one or more fields of a task
 app.patch('/api/tasks/:id', async (req, res) => {
-  const badRequest = (message) => res.status(400).json({ success: false, message });
-
-  // id is an INTEGER column: accept only positive whole numbers that fit in 32 bits
-  const { id } = req.params;
-  if (!/^[1-9]\d*$/.test(id) || Number(id) > 2147483647) {
-    return badRequest('id must be a positive integer');
-  }
-
   const body = req.body;
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-    return badRequest('Request body must be a JSON object');
-  }
-
-  const keys = Object.keys(body);
-  if (keys.length === 0) {
-    return badRequest('Request body must contain at least one field to update');
-  }
-
-  const unsupported = keys.filter((key) => !UPDATABLE_FIELDS.includes(key));
-  if (unsupported.length > 0) {
-    return badRequest(
-      `Unsupported field(s): ${unsupported.join(', ')}. Allowed: ${UPDATABLE_FIELDS.join(', ')}`
-    );
-  }
-
-  const { title, description, priority, status, due_date } = body;
-
-  // Only fields present in the body are validated; null clears description and due_date
-  if ('title' in body && (typeof title !== 'string' || title.trim() === '')) {
-    return badRequest('title must be a non-empty string');
-  }
-  if ('title' in body && title.trim().length > 255) {
-    return badRequest('title must be 255 characters or fewer');
-  }
-  if ('description' in body && description !== null && typeof description !== 'string') {
-    return badRequest('description must be a string or null');
-  }
-  if ('priority' in body && !VALID_PRIORITIES.includes(priority)) {
-    return badRequest(`priority must be one of: ${VALID_PRIORITIES.join(', ')}`);
-  }
-  if ('status' in body && !VALID_STATUSES.includes(status)) {
-    return badRequest(`status must be one of: ${VALID_STATUSES.join(', ')}`);
-  }
-  if (
-    'due_date' in body &&
-    due_date !== null &&
-    (typeof due_date !== 'string' || !isValidDateString(due_date))
-  ) {
-    return badRequest('due_date must be a valid date in YYYY-MM-DD format or null');
+  const error = validateTaskBody(body, { partial: true });
+  if (error) {
+    return sendError(res, 400, error);
   }
 
   // Build "column = $n" pieces by looping over the whitelist, never over client keys,
@@ -275,15 +191,15 @@ app.patch('/api/tasks/:id', async (req, res) => {
   const assignments = [];
   const values = [];
 
-  for (const field of UPDATABLE_FIELDS) {
+  for (const field of TASK_FIELDS) {
     if (field in body) {
-      values.push(field === 'title' ? title.trim() : body[field]);
+      values.push(field === 'title' ? body.title.trim() : body[field]);
       assignments.push(`${field} = $${values.length}`);
     }
   }
 
   assignments.push('updated_at = CURRENT_TIMESTAMP');
-  values.push(Number(id));
+  values.push(Number(req.params.id));
 
   try {
     const result = await pool.query(
@@ -292,7 +208,7 @@ app.patch('/api/tasks/:id', async (req, res) => {
     );
 
     if (result.rowCount === 0) {
-      return res.status(404).json({ success: false, message: 'Task not found' });
+      return sendError(res, 404, 'Task not found');
     }
 
     res.status(200).json({
@@ -300,30 +216,20 @@ app.patch('/api/tasks/:id', async (req, res) => {
       task: result.rows[0],
     });
   } catch (dbError) {
-    // Log details server-side only; never send them to the client
-    console.error('Failed to update task:', dbError.message);
-
-    res.status(500).json({
-      success: false,
-      message: 'Failed to update task',
-    });
+    sendServerError(res, dbError, 'Failed to update task');
   }
 });
 
 // Delete a task
 app.delete('/api/tasks/:id', async (req, res) => {
-  // id is an INTEGER column: accept only positive whole numbers that fit in 32 bits
-  const { id } = req.params;
-  if (!/^[1-9]\d*$/.test(id) || Number(id) > 2147483647) {
-    return res.status(400).json({ success: false, message: 'id must be a positive integer' });
-  }
-
   try {
-    const result = await pool.query('DELETE FROM tasks WHERE id = $1 RETURNING *', [Number(id)]);
+    const result = await pool.query('DELETE FROM tasks WHERE id = $1 RETURNING *', [
+      Number(req.params.id),
+    ]);
 
     // No row came back, so no task had this id
     if (result.rowCount === 0) {
-      return res.status(404).json({ success: false, message: 'Task not found' });
+      return sendError(res, 404, 'Task not found');
     }
 
     res.status(200).json({
@@ -332,13 +238,7 @@ app.delete('/api/tasks/:id', async (req, res) => {
       task: result.rows[0],
     });
   } catch (dbError) {
-    // Log details server-side only; never send them to the client
-    console.error('Failed to delete task:', dbError.message);
-
-    res.status(500).json({
-      success: false,
-      message: 'Failed to delete task',
-    });
+    sendServerError(res, dbError, 'Failed to delete task');
   }
 });
 
@@ -365,15 +265,13 @@ app.get('/api/dashboard/statistics', async (req, res) => {
       stats: result.rows[0],
     });
   } catch (error) {
-    // Log details server-side only; never send them to the client
-    console.error('Failed to fetch dashboard statistics:', error.message);
-
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch dashboard statistics',
-    });
+    sendServerError(res, error, 'Failed to fetch dashboard statistics');
   }
 });
+
+// These must come after all routes
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 async function startServer() {
   // Verify the database is reachable before accepting requests
