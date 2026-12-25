@@ -15,15 +15,120 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// Fetch all tasks
+const VALID_PRIORITIES = ['Low', 'Medium', 'High'];
+const VALID_STATUSES = ['Todo', 'In Progress', 'Completed'];
+
+// Sort options a client may request, mapped to the SQL they stand for. Only these
+// constants (never client input) are placed into the ORDER BY clause.
+const SORT_COLUMNS = {
+  created_at: 'created_at',
+  due_date: 'due_date',
+  // priority is stored as text, so rank it: alphabetical order would be High, Low, Medium
+  priority: "CASE priority WHEN 'Low' THEN 1 WHEN 'Medium' THEN 2 WHEN 'High' THEN 3 END",
+};
+const SORT_DIRECTIONS = { asc: 'ASC', desc: 'DESC' };
+const LIST_PARAMS = ['search', 'status', 'priority', 'sortBy', 'order', 'page', 'limit'];
+const DEFAULT_LIMIT = 10;
+const MAX_LIMIT = 100;
+
+// Returns the number if value is a whole number from 1 to max, otherwise null
+function parsePositiveInt(value, max) {
+  return /^[1-9]\d*$/.test(value) && Number(value) <= max ? Number(value) : null;
+}
+
+// Fetch tasks, with optional search, filtering, sorting and pagination
 app.get('/api/tasks', async (req, res) => {
+  const badRequest = (message) => res.status(400).json({ success: false, message });
+
+  // A repeated parameter (?status=Todo&status=Completed) arrives as an array
+  const repeated = LIST_PARAMS.find((name) => Array.isArray(req.query[name]));
+  if (repeated) {
+    return badRequest(`${repeated} must be provided only once`);
+  }
+
+  const {
+    search,
+    status,
+    priority,
+    sortBy = 'created_at',
+    order = 'desc',
+    page = '1',
+    limit = String(DEFAULT_LIMIT),
+  } = req.query;
+
+  // PostgreSQL text cannot contain the NUL character
+  if (search !== undefined && search.includes('\0')) {
+    return badRequest('search contains an invalid character');
+  }
+  if (status !== undefined && !VALID_STATUSES.includes(status)) {
+    return badRequest(`status must be one of: ${VALID_STATUSES.join(', ')}`);
+  }
+  if (priority !== undefined && !VALID_PRIORITIES.includes(priority)) {
+    return badRequest(`priority must be one of: ${VALID_PRIORITIES.join(', ')}`);
+  }
+  // Object.hasOwn keeps inherited names such as "constructor" out
+  if (!Object.hasOwn(SORT_COLUMNS, sortBy)) {
+    return badRequest(`sortBy must be one of: ${Object.keys(SORT_COLUMNS).join(', ')}`);
+  }
+  if (!Object.hasOwn(SORT_DIRECTIONS, order)) {
+    return badRequest(`order must be one of: ${Object.keys(SORT_DIRECTIONS).join(', ')}`);
+  }
+
+  const currentPage = parsePositiveInt(page, 2147483647);
+  if (currentPage === null) {
+    return badRequest('page must be a positive integer');
+  }
+  const pageSize = parsePositiveInt(limit, MAX_LIMIT);
+  if (pageSize === null) {
+    return badRequest(`limit must be an integer from 1 to ${MAX_LIMIT}`);
+  }
+
+  // The WHERE clause is shared by the count and the page query, so totals always match
+  // the filters. It holds only fixed text and $n placeholders; values go separately.
+  const conditions = [];
+  const values = [];
+
+  if (search) {
+    // Escape \, % and _ so they are searched for literally rather than as wildcards
+    values.push(`%${search.replace(/[\\%_]/g, '\\$&')}%`);
+    conditions.push(`title ILIKE $${values.length}`);
+  }
+  if (status !== undefined) {
+    values.push(status);
+    conditions.push(`status = $${values.length}`);
+  }
+  if (priority !== undefined) {
+    values.push(priority);
+    conditions.push(`priority = $${values.length}`);
+  }
+
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const direction = SORT_DIRECTIONS[order];
+
   try {
-    const result = await pool.query('SELECT * FROM tasks');
+    const [countResult, tasksResult] = await Promise.all([
+      pool.query(`SELECT COUNT(*)::int AS total FROM tasks ${where}`, values),
+      // Missing dates sort last either way. The id tie-breaker gives rows a fixed order,
+      // so equal values cannot repeat or vanish between pages.
+      pool.query(
+        `SELECT * FROM tasks ${where}
+         ORDER BY ${SORT_COLUMNS[sortBy]} ${direction} NULLS LAST, id ${direction}
+         LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+        [...values, pageSize, (currentPage - 1) * pageSize]
+      ),
+    ]);
+
+    const totalTasks = countResult.rows[0].total;
 
     res.status(200).json({
       success: true,
-      count: result.rows.length,
-      tasks: result.rows,
+      tasks: tasksResult.rows,
+      pagination: {
+        currentPage,
+        limit: pageSize,
+        totalTasks,
+        totalPages: Math.ceil(totalTasks / pageSize),
+      },
     });
   } catch (error) {
     // Log details server-side only; never send them to the client
@@ -35,9 +140,6 @@ app.get('/api/tasks', async (req, res) => {
     });
   }
 });
-
-const VALID_PRIORITIES = ['Low', 'Medium', 'High'];
-const VALID_STATUSES = ['Todo', 'In Progress', 'Completed'];
 
 // True only for a real calendar date written as YYYY-MM-DD (rejects e.g. 2026-02-30)
 function isValidDateString(value) {
