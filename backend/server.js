@@ -240,6 +240,39 @@ app.delete('/api/tasks/:id', async (req, res) => {
   }
 });
 
+// Aggregated counts across all tasks, computed by the database in one pass.
+// COUNT returns bigint, which pg hands to JS as a string, so each count is cast to int.
+app.get('/api/dashboard/statistics', async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT
+         COUNT(*)::int AS "totalTasks",
+         COUNT(*) FILTER (WHERE status = 'Completed')::int AS "completedTasks",
+         COUNT(*) FILTER (WHERE status = 'Todo')::int AS "pendingTasks",
+         COUNT(*) FILTER (WHERE status = 'In Progress')::int AS "inProgressTasks",
+         COUNT(*) FILTER (WHERE priority = 'High')::int AS "highPriorityTasks",
+         COUNT(*) FILTER (
+           WHERE due_date < CURRENT_DATE AND status IS DISTINCT FROM 'Completed'
+         )::int AS "overdueTasks"
+       FROM tasks`
+    );
+
+    // An aggregate query without GROUP BY always returns exactly one row
+    res.status(200).json({
+      success: true,
+      stats: result.rows[0],
+    });
+  } catch (error) {
+    // Log details server-side only; never send them to the client
+    console.error('Failed to fetch dashboard statistics:', error.message);
+
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch dashboard statistics',
+    });
+  }
+});
+
 async function startServer() {
   // Verify the database is reachable before accepting requests
   try {
