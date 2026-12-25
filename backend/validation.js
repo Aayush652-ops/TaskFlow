@@ -49,23 +49,78 @@ function validatePriority(priority) {
     : `priority must be one of: ${VALID_PRIORITIES.join(', ')}`;
 }
 
-// Validates the body of a create request, or of an update when partial is true.
-// A create requires title and treats null in any other field as "use the default".
-// An update checks only the fields sent, where null clears description or due_date.
-function validateTaskBody(body, { partial = false } = {}) {
+// Returns an error unless body is a JSON object holding only the allowed fields
+function validateFields(body, allowed) {
   // body is undefined when the request was not sent as JSON
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     return 'Request body must be a JSON object';
   }
 
-  const keys = Object.keys(body);
-  if (partial && keys.length === 0) {
-    return 'Request body must contain at least one field to update';
+  const unsupported = Object.keys(body).filter((key) => !allowed.includes(key));
+  return unsupported.length > 0
+    ? `Unsupported field(s): ${unsupported.join(', ')}. Allowed: ${allowed.join(', ')}`
+    : null;
+}
+
+// Emails are stored and compared in this form, so case and stray spaces do not matter
+function normalizeEmail(email) {
+  return email.trim().toLowerCase();
+}
+
+function validateRegistration(body) {
+  const error = validateFields(body, ['name', 'email', 'password']);
+  if (error) return error;
+
+  const { name, email, password } = body;
+
+  if (typeof name !== 'string' || name.trim() === '' || hasNullChar(name)) {
+    return 'name is required and must be a non-empty string';
+  }
+  if ([...name.trim()].length > 100) {
+    return 'name must be 100 characters or fewer';
+  }
+  if (
+    typeof email !== 'string' ||
+    hasNullChar(email) ||
+    normalizeEmail(email).length > 254 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(email))
+  ) {
+    return 'email must be a valid email address';
+  }
+  if (typeof password !== 'string' || [...password].length < 8) {
+    return 'password must be at least 8 characters';
+  }
+  // bcrypt silently ignores anything beyond 72 bytes, and may stop at a NUL character
+  if (Buffer.byteLength(password) > 72) {
+    return 'password must be 72 bytes or fewer';
+  }
+  if (hasNullChar(password)) {
+    return 'password contains an invalid character';
   }
 
-  const unsupported = keys.filter((key) => !TASK_FIELDS.includes(key));
-  if (unsupported.length > 0) {
-    return `Unsupported field(s): ${unsupported.join(', ')}. Allowed: ${TASK_FIELDS.join(', ')}`;
+  return null;
+}
+
+// Checks only that credentials were sent; whether they are right is decided by login
+function validateLogin(body) {
+  const error = validateFields(body, ['email', 'password']);
+  if (error) return error;
+
+  const { email, password } = body;
+  const isText = (value) => typeof value === 'string' && value !== '' && !hasNullChar(value);
+
+  return isText(email) && isText(password) ? null : 'email and password are required';
+}
+
+// Validates the body of a create request, or of an update when partial is true.
+// A create requires title and treats null in any other field as "use the default".
+// An update checks only the fields sent, where null clears description or due_date.
+function validateTaskBody(body, { partial = false } = {}) {
+  const fieldError = validateFields(body, TASK_FIELDS);
+  if (fieldError) return fieldError;
+
+  if (partial && Object.keys(body).length === 0) {
+    return 'Request body must contain at least one field to update';
   }
 
   const { title, description, priority, status, due_date } = body;
@@ -125,4 +180,7 @@ module.exports = {
   validateStatus,
   validatePriority,
   validateTaskBody,
+  normalizeEmail,
+  validateRegistration,
+  validateLogin,
 };

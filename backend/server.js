@@ -9,6 +9,7 @@ const {
   validateTaskBody,
 } = require('./validation');
 const { sendError, sendServerError, notFoundHandler, errorHandler } = require('./errors');
+const { authRouter, requireAuth, assertAuthConfig } = require('./auth');
 
 const app = express();
 const PORT = 5000;
@@ -23,6 +24,12 @@ app.get('/api/health', (req, res) => {
     message: 'TaskFlow API is running',
   });
 });
+
+app.use('/api/auth', authRouter);
+
+// Everything under these paths needs a signed-in user. Registered before the routes,
+// so it runs ahead of any other checks they make.
+app.use(['/api/tasks', '/api/dashboard'], requireAuth);
 
 // Sort options a client may request, mapped to the SQL they stand for. Only these
 // constants (never client input) are placed into the ORDER BY clause.
@@ -85,8 +92,9 @@ app.get('/api/tasks', async (req, res) => {
 
   // The WHERE clause is shared by the count and the page query, so totals always match
   // the filters. It holds only fixed text and $n placeholders; values go separately.
-  const conditions = [];
-  const values = [];
+  // The first condition always limits results to the signed-in user's own tasks
+  const conditions = ['user_id = $1'];
+  const values = [req.user.id];
 
   if (search) {
     // Escape \, % and _ so they are searched for literally rather than as wildcards
@@ -102,7 +110,7 @@ app.get('/api/tasks', async (req, res) => {
     conditions.push(`priority = $${values.length}`);
   }
 
-  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const where = `WHERE ${conditions.join(' AND ')}`;
   const direction = SORT_DIRECTIONS[order];
 
   try {
@@ -148,8 +156,8 @@ app.post('/api/tasks', async (req, res) => {
     // Values travel separately from the SQL text, so input can never alter the query.
     // The due_date string goes straight to the DATE column; no JS Date is involved.
     const result = await pool.query(
-      `INSERT INTO tasks (title, description, priority, status, due_date)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO tasks (title, description, priority, status, due_date, user_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
       [
         title.trim(),
@@ -157,6 +165,8 @@ app.post('/api/tasks', async (req, res) => {
         priority ?? 'Medium',
         status ?? 'Todo',
         due_date ?? null,
+        // The owner comes from the verified token, never from the request body
+        req.user.id,
       ]
     );
 
@@ -199,11 +209,14 @@ app.patch('/api/tasks/:id', async (req, res) => {
   }
 
   assignments.push('updated_at = CURRENT_TIMESTAMP');
-  values.push(Number(req.params.id));
+  values.push(Number(req.params.id), req.user.id);
 
   try {
     const result = await pool.query(
-      `UPDATE tasks SET ${assignments.join(', ')} WHERE id = $${values.length} RETURNING *`,
+      // Another user's task matches no row, so it looks the same as a missing one
+      `UPDATE tasks SET ${assignments.join(', ')}
+       WHERE id = $${values.length - 1} AND user_id = $${values.length}
+       RETURNING *`,
       values
     );
 
@@ -223,11 +236,12 @@ app.patch('/api/tasks/:id', async (req, res) => {
 // Delete a task
 app.delete('/api/tasks/:id', async (req, res) => {
   try {
-    const result = await pool.query('DELETE FROM tasks WHERE id = $1 RETURNING *', [
-      Number(req.params.id),
-    ]);
+    const result = await pool.query(
+      'DELETE FROM tasks WHERE id = $1 AND user_id = $2 RETURNING *',
+      [Number(req.params.id), req.user.id]
+    );
 
-    // No row came back, so no task had this id
+    // No row came back, so this user has no task with this id
     if (result.rowCount === 0) {
       return sendError(res, 404, 'Task not found');
     }
@@ -242,7 +256,7 @@ app.delete('/api/tasks/:id', async (req, res) => {
   }
 });
 
-// Aggregated counts across all tasks, computed by the database in one pass.
+// Aggregated counts across the signed-in user's tasks, computed by the database in one pass.
 // COUNT returns bigint, which pg hands to JS as a string, so each count is cast to int.
 app.get('/api/dashboard/statistics', async (req, res) => {
   try {
@@ -256,7 +270,9 @@ app.get('/api/dashboard/statistics', async (req, res) => {
          COUNT(*) FILTER (
            WHERE due_date < CURRENT_DATE AND status IS DISTINCT FROM 'Completed'
          )::int AS "overdueTasks"
-       FROM tasks`
+       FROM tasks
+       WHERE user_id = $1`,
+      [req.user.id]
     );
 
     // An aggregate query without GROUP BY always returns exactly one row
@@ -274,6 +290,13 @@ app.use(notFoundHandler);
 app.use(errorHandler);
 
 async function startServer() {
+  try {
+    assertAuthConfig();
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+
   // Verify the database is reachable before accepting requests
   try {
     const time = await testConnection();
