@@ -1,0 +1,18 @@
+/* Design tokens: change colours, spacing and type here */
+:root {
+  --color-bg: #f7f8fa;
+  --color-surface: #ffffff;
+  --color-border: #e5e7eb;
+  --color-text: #111827;
+  --color-muted: #5b6472;
+  --color-accent: #4f46e5;
+  --color-accent-soft: #eef2ff;
+  --color-success: #15803d;
+  --color-danger: #b91c1c;
+
+  --radius: 12px;
+  --radius-small: 8px;
+  --sidebar-width: 240px;
+  --topbar-height: 56px;
+  --font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
