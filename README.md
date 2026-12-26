@@ -147,3 +147,18 @@ Errors share one shape, `{ "success": false, "message": "..." }`:
 | 409    | Email already registered                             |
 | 413    | Request body too large                               |
 | 500    | Server error                                         |
+
+## Running Tests
+
+```sh
+cd backend
+npm test
+```
+
+The tests send real HTTP requests to the app, using Node's built-in test runner. They need
+PostgreSQL running and the `DB_*` values in `backend/.env`; `JWT_SECRET` is not needed.
+
+Each test file creates a temporary schema named `taskflow_test_*`, works only inside it and
+drops it afterwards, so your own tables are not touched. The database user therefore needs
+permission to create schemas. To use a separate database, create it and set `TEST_DB_NAME`.
+Do not run the tests against a production database.

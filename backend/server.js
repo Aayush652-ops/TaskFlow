@@ -317,4 +317,9 @@ async function startServer() {
   });
 }
 
-startServer();
+// Start listening only when run directly (node server.js), not when a test imports the app
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = { app };
