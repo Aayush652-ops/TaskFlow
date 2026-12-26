@@ -60,7 +60,8 @@ describe('login', () => {
     const unknown = await login('who@example.com', account.password);
 
     h.assertError(wrong, 401, 'Invalid email or password');
-    assert.deepStrictEqual(unknown, wrong);
+    assert.deepStrictEqual(unknown.body, wrong.body);
+    assert.strictEqual(unknown.status, wrong.status);
   });
 
   it('requires both credentials', async () => {

@@ -10,20 +10,39 @@ const {
 } = require('./validation');
 const { sendError, sendServerError, notFoundHandler, errorHandler } = require('./errors');
 const { authRouter, requireAuth, assertAuthConfig } = require('./auth');
+const { config, assertConfig } = require('./config');
+const { securityHeaders, corsPolicy, apiLimiter, authLimiter } = require('./security');
 
 const app = express();
-const PORT = 5000;
+const SHUTDOWN_TIMEOUT_MS = 10000;
 
-// Parse incoming JSON request bodies into req.body
-app.use(express.json());
+app.set('trust proxy', config.trustProxy);
+app.use(securityHeaders);
+app.use(corsPolicy);
 
-// Health check: confirms the API is up and responding
-app.get('/api/health', (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: 'TaskFlow API is running',
-  });
+// Health check: the API is healthy only if it can also reach the database. Registered
+// before the rate limiter, so frequent monitoring is never turned away.
+app.get('/api/health', async (req, res) => {
+  try {
+    await testConnection();
+    res.status(200).json({
+      success: true,
+      message: 'TaskFlow API is running',
+    });
+  } catch (error) {
+    console.error('Health check failed:', error.message);
+    sendError(res, 503, 'Database is unavailable');
+  }
 });
+
+// Limits apply before bodies are parsed, so rejected requests cost little
+app.use('/api', apiLimiter);
+app.use('/api/auth', authLimiter);
+
+// Parse JSON bodies into req.body. Credentials are tiny; tasks may have long
+// descriptions. The second parser skips a body the first has already read.
+app.use('/api/auth', express.json({ limit: '10kb' }));
+app.use(express.json({ limit: '100kb' }));
 
 app.use('/api/auth', authRouter);
 
@@ -289,31 +308,70 @@ app.get('/api/dashboard/statistics', async (req, res) => {
 app.use(notFoundHandler);
 app.use(errorHandler);
 
+// Stop accepting requests, let the ones in progress finish, then close the pool
+function shutdownOnSignal(server) {
+  let closing = false;
+
+  const shutdown = (signal) => {
+    if (closing) {
+      return;
+    }
+    closing = true;
+    console.log(`${signal} received, shutting down`);
+
+    // Do not wait forever on a request that never finishes
+    setTimeout(() => {
+      console.error('Shutdown timed out');
+      process.exit(1);
+    }, SHUTDOWN_TIMEOUT_MS).unref();
+
+    server.close(async () => {
+      try {
+        await pool.end();
+        console.log('Shutdown complete');
+        process.exit(0);
+      } catch (error) {
+        console.error('Failed to close the database pool:', error.message);
+        process.exit(1);
+      }
+    });
+  };
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
 async function startServer() {
   try {
+    assertConfig();
     assertAuthConfig();
   } catch (error) {
     console.error(error.message);
     process.exit(1);
   }
 
+  if (config.isProduction && config.corsOrigins.length === 0) {
+    console.warn('CORS_ORIGIN is not set: browsers on other origins cannot use this API');
+  }
+
   // Verify the database is reachable before accepting requests
   try {
-    const time = await testConnection();
-    console.log(`PostgreSQL connected (server time: ${time.toISOString()})`);
+    await testConnection();
   } catch (error) {
     console.error('Failed to connect to PostgreSQL:', error.message);
-    console.error('Check the DB_* values in backend/.env and that PostgreSQL is running.');
+    console.error('Check DATABASE_URL or the DB_* settings and that PostgreSQL is running.');
     process.exit(1);
   }
 
-  app.listen(PORT, (error) => {
+  const server = app.listen(config.port, (error) => {
     // Express 5 passes startup errors (e.g. port already in use) to this callback
     if (error) {
-      throw error;
+      console.error('Failed to start server:', error.message);
+      process.exit(1);
     }
 
-    console.log(`TaskFlow server is running on http://localhost:${PORT}`);
+    console.log(`TaskFlow server is listening on port ${server.address().port}`);
+    shutdownOnSignal(server);
   });
 }
 

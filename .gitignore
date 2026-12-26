@@ -1,0 +1,6 @@
+# Environment variables, anywhere in the repository
+.env
+.env.*
+!.env.example
+
+node_modules/
