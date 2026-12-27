@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Outlet } from 'react-router'
+import Brand from './Brand.jsx'
 import Sidebar from './Sidebar.jsx'
 
 // Sidebar plus main content. On narrow screens the sidebar becomes a slide-in menu.
@@ -31,7 +32,7 @@ export default function Layout() {
           <span />
           <span />
         </button>
-        <span className="brand">TaskFlow</span>
+        <Brand />
       </header>
 
       <Sidebar open={menuOpen} onNavigate={closeMenu} />

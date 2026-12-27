@@ -18,6 +18,9 @@
 }
 
 .brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   padding: 0 10px;
   font-size: 1.1rem;
   font-weight: 700;
@@ -31,6 +34,9 @@
 }
 
 .nav-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 9px 10px;
   border-radius: var(--radius-small);
   color: var(--color-muted);
@@ -48,7 +54,10 @@
   color: var(--color-accent);
 }
 
-.sidebar .api-status {
+.sidebar-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   margin-top: auto;
 }
 

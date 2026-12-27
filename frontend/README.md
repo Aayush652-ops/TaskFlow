@@ -17,6 +17,11 @@ Start the backend too (`npm start` in `backend/`); the sidebar shows whether it 
 | `npm run preview` | Serves the production build locally |
 | `npm run lint`    | Lints the code                      |
 
+## Signing in
+
+Create an account on the first visit. The session is kept until the tab is closed or the
+login token expires (1 hour).
+
 ## Configuration
 
 See `.env.example`. To change a value, copy it to `.env.local`, then restart the dev server.
@@ -29,6 +34,7 @@ src/
   pages/       One component per route
   services/    Calls to the backend; api.js is the shared fetch wrapper
   hooks/       Reusable React hooks
+  utils/       Date and task helpers
   styles/      Design tokens and CSS
 ```
 

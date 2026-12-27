@@ -1,24 +1,29 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
-// Runs an API call when the component appears and tracks its progress.
-// Pass a stable function (defined outside the component, or wrapped in useCallback).
+// Runs an API call and tracks its progress. Pass a stable function (defined outside the
+// component, or wrapped in useCallback). The previous data stays available while a new
+// request is running, so lists do not flash empty.
 export function useApi(apiCall) {
-  const [state, setState] = useState({ data: null, error: null, loading: true })
+  const [version, setVersion] = useState(0)
+  const [result, setResult] = useState({ data: null, error: null, call: null, version: 0 })
+  const reload = useCallback(() => setVersion((current) => current + 1), [])
 
   useEffect(() => {
     const controller = new AbortController()
+    const settle = (data, error) => {
+      if (!controller.signal.aborted) {
+        setResult((previous) => ({ data: data ?? previous.data, error, call: apiCall, version }))
+      }
+    }
 
     apiCall({ signal: controller.signal }).then(
-      (data) => {
-        if (!controller.signal.aborted) setState({ data, error: null, loading: false })
-      },
-      (error) => {
-        if (!controller.signal.aborted) setState({ data: null, error, loading: false })
-      },
+      (data) => settle(data, null),
+      (error) => settle(null, error),
     )
 
     return () => controller.abort()
-  }, [apiCall])
+  }, [apiCall, version])
 
-  return state
+  const loading = result.call !== apiCall || result.version !== version
+  return { data: result.data, error: loading ? null : result.error, loading, reload }
 }

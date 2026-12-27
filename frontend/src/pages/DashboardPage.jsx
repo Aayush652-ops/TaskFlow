@@ -1,26 +1,51 @@
-import Card from '../components/Card.jsx'
+import { useState } from 'react'
+import { Link } from 'react-router'
+import AddTaskButton from '../components/AddTaskButton.jsx'
 import PageHeader from '../components/PageHeader.jsx'
-
-// Labels for the figures returned by GET /api/dashboard/statistics
-const STATS = ['Total tasks', 'Completed', 'To do', 'In progress', 'High priority', 'Overdue']
+import StatsGrid from '../components/StatsGrid.jsx'
+import TaskBoard from '../components/TaskBoard.jsx'
+import TaskFormModal from '../components/TaskFormModal.jsx'
+import { useAuth } from '../hooks/useAuth.js'
+import { formatToday, greeting } from '../utils/dates.js'
 
 export default function DashboardPage() {
+  const { user } = useAuth()
+  const [adding, setAdding] = useState(false)
+  // Bumped after any change so the figures and the list both reload
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [statsKey, setStatsKey] = useState(0)
+  const openForm = () => setAdding(true)
+
   return (
     <>
-      <PageHeader title="Dashboard" subtitle="An overview of your work." />
+      <PageHeader
+        title={`${greeting()}, ${user.name.split(' ')[0]}`}
+        subtitle={formatToday()}
+        action={<AddTaskButton onClick={openForm} />}
+      />
 
-      <div className="stat-grid">
-        {STATS.map((label) => (
-          <Card key={label} className="stat">
-            <p className="muted">{label}</p>
-            <p className="stat-value">—</p>
-          </Card>
-        ))}
-      </div>
+      <StatsGrid refreshKey={statsKey} />
 
-      <Card title="Not connected yet">
-        <p className="muted">Your figures will appear here once sign-in is built.</p>
-      </Card>
+      <TaskBoard
+        title="Recent tasks"
+        action={<Link to="/tasks">View all</Link>}
+        limit={5}
+        paginate={false}
+        refreshKey={refreshKey}
+        onChanged={() => setStatsKey((key) => key + 1)}
+        onAdd={openForm}
+      />
+
+      {adding && (
+        <TaskFormModal
+          onClose={() => setAdding(false)}
+          onSaved={() => {
+            setAdding(false)
+            setRefreshKey((key) => key + 1)
+            setStatsKey((key) => key + 1)
+          }}
+        />
+      )}
     </>
   )
 }

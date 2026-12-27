@@ -3,10 +3,16 @@ const BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '')
 const TIMEOUT_MS = 10000
 
 let authToken = null
+let onUnauthorized = () => {}
 
-// Call after login (or with null on logout). Kept in memory only, so a reload forgets it.
+// Call after login (or with null on logout)
 export function setAuthToken(token) {
   authToken = token
+}
+
+// Called when the server no longer accepts the token, for example after it expires
+export function setUnauthorizedHandler(handler) {
+  onUnauthorized = handler
 }
 
 export class ApiError extends Error {
@@ -24,6 +30,7 @@ export async function request(path, { method = 'GET', body, params, signal } = {
     Object.entries(params ?? {}).filter(([, value]) => value !== undefined && value !== ''),
   ).toString()
   const timeout = AbortSignal.timeout(TIMEOUT_MS)
+  const sentToken = authToken
 
   let response
   try {
@@ -31,7 +38,7 @@ export async function request(path, { method = 'GET', body, params, signal } = {
       method,
       headers: {
         ...(body !== undefined && { 'Content-Type': 'application/json' }),
-        ...(authToken && { Authorization: `Bearer ${authToken}` }),
+        ...(sentToken && { Authorization: `Bearer ${sentToken}` }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -39,6 +46,12 @@ export async function request(path, { method = 'GET', body, params, signal } = {
   } catch (error) {
     if (signal?.aborted) throw error // the caller cancelled; not a failure
     throw new ApiError('Cannot reach the server', 0)
+  }
+
+  // A 401 for the current token ends the session. Login failures are also 401, and a
+  // late reply to an old token must not sign out a newer session.
+  if (response.status === 401 && sentToken && sentToken === authToken && !path.startsWith('/auth/')) {
+    onUnauthorized()
   }
 
   // A proxy or host error page may not be JSON
