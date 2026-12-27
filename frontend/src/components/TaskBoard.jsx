@@ -27,7 +27,7 @@ export default function TaskBoard({
   const [pageState, setPageState] = useState({ query: '', page: 1 })
   const [editing, setEditing] = useState(null)
   const [deleting, setDeleting] = useState(null)
-  const [busyId, setBusyId] = useState(null)
+  const [busyIds, setBusyIds] = useState([])
   const [actionError, setActionError] = useState('')
 
   const search = useDebounce(filters.search.trim())
@@ -74,14 +74,14 @@ export default function TaskBoard({
   }
 
   async function changeStatus(task, nextStatus) {
-    setBusyId(task.id)
+    setBusyIds((ids) => [...ids, task.id])
     setActionError('')
     try {
       await updateTask(task.id, { status: nextStatus })
     } catch (failure) {
       setActionError(`Could not update “${task.title}”: ${failure.message}`)
     }
-    setBusyId(null)
+    setBusyIds((ids) => ids.filter((id) => id !== task.id))
     // Reload even after a failure, and leave any open dialog alone
     refresh()
   }
@@ -98,7 +98,8 @@ export default function TaskBoard({
         </button>
       </EmptyState>
     )
-  } else if (!data) {
+  } else if (!data || (loading && tasks.length === 0)) {
+    // An empty previous result says nothing about the one still on its way
     content = <EmptyState title="Loading tasks…" loading />
   } else if (tasks.length === 0) {
     content = filtered ? (
@@ -130,7 +131,7 @@ export default function TaskBoard({
           <TaskItem
             key={task.id}
             task={task}
-            busy={busyId === task.id}
+            busy={busyIds.includes(task.id)}
             onStatusChange={changeStatus}
             onEdit={setEditing}
             onDelete={setDeleting}

@@ -25,8 +25,16 @@ export default function TaskFormModal({ task, onSave, onClose, onSaved }) {
 
   async function submit(event) {
     event.preventDefault()
+    const { title, due_date: dueDate } = event.currentTarget.elements
     if (!form.title.trim()) {
       setError('Enter a title')
+      title.focus()
+      return
+    }
+    // A half-typed date reads as "", which would silently remove the saved due date
+    if (!dueDate.validity.valid) {
+      setError('Enter a complete, valid due date, or clear it')
+      dueDate.focus()
       return
     }
 
@@ -78,7 +86,7 @@ export default function TaskFormModal({ task, onSave, onClose, onSaved }) {
           </label>
           <label>
             Due date
-            <input type="date" {...field('due_date')} />
+            <input type="date" min="1000-01-01" max="9999-12-31" {...field('due_date')} />
           </label>
         </div>
 

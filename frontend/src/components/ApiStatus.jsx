@@ -1,14 +1,21 @@
-import { useApi } from '../hooks/useApi.js'
+import { useEffect, useSyncExternalStore } from 'react'
+import { getReachable, subscribeReachable } from '../services/api.js'
 import { checkHealth } from '../services/healthService.js'
 
-// Shows whether the backend answered when the app loaded
+// Checks the backend when the app loads, then follows the outcome of later requests
 export default function ApiStatus() {
-  const { loading, error } = useApi(checkHealth)
-  const [state, label] = loading
-    ? ['checking', 'Checking server…']
-    : error
-      ? ['offline', 'Server unavailable']
-      : ['online', 'Server connected']
+  const reachable = useSyncExternalStore(subscribeReachable, getReachable)
+
+  useEffect(() => {
+    checkHealth().catch(() => {}) // the failure is already recorded by the API service
+  }, [])
+
+  const [state, label] =
+    reachable === null
+      ? ['checking', 'Checking server…']
+      : reachable
+        ? ['online', 'Server connected']
+        : ['offline', 'Server unavailable']
 
   return (
     <p className={`api-status api-status-${state}`} role="status">

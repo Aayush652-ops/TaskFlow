@@ -4,6 +4,11 @@
   height: 18px;
 }
 
+.page-header > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .page-header {
   display: flex;
   flex-wrap: wrap;
@@ -104,6 +109,15 @@ textarea {
   resize: vertical;
 }
 
+/* iOS zooms into any field with text smaller than 16px */
+@media (max-width: 768px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
 /* Statistics */
 .stat-grid {
   display: grid;
@@ -176,6 +190,7 @@ textarea {
 /* Task board */
 .board {
   padding: 0;
+  container-type: inline-size;
 }
 
 .board-header {
@@ -314,9 +329,26 @@ textarea {
 
 .status-select {
   width: 138px;
+  font-weight: 500;
 }
 
-@media (max-width: 600px) {
+.status-todo {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.status-in-progress {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.status-completed {
+  background: #dcfce7;
+  color: #166534;
+}
+
+/* Depends on the width of the list itself, which the sidebar makes narrower */
+@container (max-width: 560px) {
   .task {
     flex-direction: column;
     gap: 10px;
@@ -329,7 +361,9 @@ textarea {
   .status-select {
     margin-right: auto;
   }
+}
 
+@media (max-width: 600px) {
   .filters select {
     flex: 1 1 130px;
   }
@@ -416,6 +450,12 @@ textarea {
 }
 
 /* Login and registration */
+.notice {
+  padding: 10px 12px;
+  border-radius: var(--radius-small);
+  background: var(--color-accent-soft);
+}
+
 .auth {
   display: grid;
   place-items: center;

@@ -11,9 +11,12 @@ export default function TaskItem({ task, busy, onStatusChange, onEdit, onDelete 
         <h3>{task.title}</h3>
         {task.description && <p className="task-description">{task.description}</p>}
         <div className="task-meta">
-          <span className={`badge badge-${task.priority.toLowerCase()}`}>
-            {task.priority} priority
-          </span>
+          {/* The database allows an empty priority or status, so neither is assumed */}
+          {task.priority && (
+            <span className={`badge badge-${task.priority.toLowerCase()}`}>
+              {task.priority} priority
+            </span>
+          )}
           <span className={overdue ? 'due due-overdue' : 'due'}>
             {task.due_date ? `Due ${formatDueDate(task.due_date)}` : 'No due date'}
             {overdue && ' · Overdue'}
@@ -23,12 +26,17 @@ export default function TaskItem({ task, busy, onStatusChange, onEdit, onDelete 
 
       <div className="task-actions">
         <select
-          className="status-select"
+          className={`status-select status-${(task.status ?? '').toLowerCase().replace(' ', '-')}`}
           aria-label={`Status of ${task.title}`}
-          value={task.status}
+          value={task.status ?? ''}
           disabled={busy}
           onChange={(event) => onStatusChange(task, event.target.value)}
         >
+          {!task.status && (
+            <option value="" disabled>
+              No status
+            </option>
+          )}
           {STATUSES.map((status) => (
             <option key={status}>{status}</option>
           ))}

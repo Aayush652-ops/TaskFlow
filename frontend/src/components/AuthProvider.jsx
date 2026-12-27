@@ -21,6 +21,7 @@ function restoreSession() {
 
 export default function AuthProvider({ children }) {
   const [user, setUser] = useState(restoreSession)
+  const [expired, setExpired] = useState(false)
 
   const signOut = useCallback(() => {
     sessionStorage.removeItem(STORAGE_KEY)
@@ -28,14 +29,21 @@ export default function AuthProvider({ children }) {
     setUser(null)
   }, [])
 
+  // The server rejected the token: sign out and let the login page say why
+  const expire = useCallback(() => {
+    setExpired(true)
+    signOut()
+  }, [signOut])
+
   const signIn = useCallback(async (credentials) => {
     const { token, user: signedIn } = await login(credentials)
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ token, user: signedIn }))
     setAuthToken(token)
+    setExpired(false)
     setUser(signedIn)
   }, [])
 
-  useEffect(() => setUnauthorizedHandler(signOut), [signOut])
+  useEffect(() => setUnauthorizedHandler(expire), [expire])
 
-  return <AuthContext value={{ user, signIn, signOut }}>{children}</AuthContext>
+  return <AuthContext value={{ user, expired, signIn, signOut }}>{children}</AuthContext>
 }

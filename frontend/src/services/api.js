@@ -5,6 +5,22 @@ const TIMEOUT_MS = 10000
 let authToken = null
 let onUnauthorized = () => {}
 
+// Whether the last request got an answer from a working backend (null before the first)
+let reachable = null
+const listeners = new Set()
+
+function setReachable(value) {
+  reachable = value
+  listeners.forEach((listener) => listener())
+}
+
+export const getReachable = () => reachable
+
+export function subscribeReachable(listener) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
 // Call after login (or with null on logout)
 export function setAuthToken(token) {
   authToken = token
@@ -45,6 +61,7 @@ export async function request(path, { method = 'GET', body, params, signal } = {
     })
   } catch (error) {
     if (signal?.aborted) throw error // the caller cancelled; not a failure
+    setReachable(false)
     throw new ApiError('Cannot reach the server', 0)
   }
 
@@ -56,6 +73,8 @@ export async function request(path, { method = 'GET', body, params, signal } = {
 
   // A proxy or host error page may not be JSON
   const data = await response.json().catch(() => null)
+  // 503 is the health check reporting that the database is down
+  setReachable(response.status !== 503 && (data !== null || response.status < 500))
   if (!response.ok || !data?.success) {
     // The API always answers in JSON. A 5xx without it comes from a proxy or host that
     // could not get an answer from the backend (Vite's dev proxy does this).

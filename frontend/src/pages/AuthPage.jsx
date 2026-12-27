@@ -7,7 +7,7 @@ import { register } from '../services/authService.js'
 // Login and registration share one form; "mode" picks which
 export default function AuthPage({ mode }) {
   const isRegister = mode === 'register'
-  const { user, signIn } = useAuth()
+  const { user, expired, signIn } = useAuth()
   const location = useLocation()
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
@@ -35,6 +35,12 @@ export default function AuthPage({ mode }) {
       <div className="card auth-card">
         <Brand />
         <h1>{isRegister ? 'Create your account' : 'Welcome back'}</h1>
+
+        {expired && (
+          <p className="notice" role="status">
+            Your session has ended. Log in again to continue.
+          </p>
+        )}
 
         <form className="form" onSubmit={submit}>
           {isRegister && (
