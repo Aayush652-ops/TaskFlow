@@ -12,7 +12,7 @@ const STATS = [
 ]
 
 export default function StatsGrid({ refreshKey }) {
-  const { data, error, reload } = useApi(getStatistics)
+  const { data, error, loading, reload } = useApi(getStatistics)
 
   useEffect(() => {
     if (refreshKey > 0) reload()
@@ -22,7 +22,14 @@ export default function StatsGrid({ refreshKey }) {
     <>
       <div className="stat-grid">
         {STATS.map(([field, label, tone]) => (
-          <StatCard key={field} label={label} tone={tone} value={error ? null : data?.stats[field]} />
+          <StatCard
+            key={field}
+            label={label}
+            tone={tone}
+            // Only the first load shows a spinner; later refreshes keep the old figure
+            loading={loading && !data}
+            value={error ? null : data?.stats[field]}
+          />
         ))}
       </div>
       {error && (

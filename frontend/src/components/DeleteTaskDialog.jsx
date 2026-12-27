@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import { deleteTask } from '../services/taskService.js'
 import Modal from './Modal.jsx'
 
-export default function DeleteTaskDialog({ task, onClose, onDeleted }) {
+export default function DeleteTaskDialog({ task, onDelete, onClose, onDeleted }) {
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState(false)
   const close = () => {
@@ -13,7 +12,7 @@ export default function DeleteTaskDialog({ task, onClose, onDeleted }) {
     setDeleting(true)
     setError('')
     try {
-      await deleteTask(task.id)
+      await onDelete()
       onDeleted()
     } catch (failure) {
       // Already gone (deleted elsewhere) is the outcome that was wanted

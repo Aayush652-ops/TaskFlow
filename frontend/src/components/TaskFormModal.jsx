@@ -1,10 +1,9 @@
 import { useState } from 'react'
-import { createTask, updateTask } from '../services/taskService.js'
 import { PRIORITIES, STATUSES } from '../utils/tasks.js'
 import Modal from './Modal.jsx'
 
-// Adds a task, or edits the one passed in
-export default function TaskFormModal({ task, onClose, onSaved }) {
+// Adds a task, or edits the one passed in. onSave sends the values and may throw.
+export default function TaskFormModal({ task, onSave, onClose, onSaved }) {
   const [form, setForm] = useState({
     title: task?.title ?? '',
     description: task?.description ?? '',
@@ -41,7 +40,7 @@ export default function TaskFormModal({ task, onClose, onSaved }) {
     setSaving(true)
     setError('')
     try {
-      await (task ? updateTask(task.id, values) : createTask(values))
+      await onSave(values)
       onSaved()
     } catch (failure) {
       setError(failure.message)

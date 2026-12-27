@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useApi } from '../hooks/useApi.js'
 import { useDebounce } from '../hooks/useDebounce.js'
-import { listTasks, updateTask } from '../services/taskService.js'
+import { deleteTask, listTasks, updateTask } from '../services/taskService.js'
 import DeleteTaskDialog from './DeleteTaskDialog.jsx'
 import EmptyState from './EmptyState.jsx'
 import Pagination from './Pagination.jsx'
@@ -24,7 +24,7 @@ export default function TaskBoard({
   onAdd,
 }) {
   const [filters, setFilters] = useState(NO_FILTERS)
-  const [page, setPage] = useState(1)
+  const [pageState, setPageState] = useState({ query: '', page: 1 })
   const [editing, setEditing] = useState(null)
   const [deleting, setDeleting] = useState(null)
   const [busyId, setBusyId] = useState(null)
@@ -33,6 +33,13 @@ export default function TaskBoard({
   const search = useDebounce(filters.search.trim())
   const status = fixedStatus ?? filters.status
   const { priority } = filters
+
+  // A new search or filter starts at page 1. Resetting here, once the debounced search
+  // has caught up, avoids a request with the old text.
+  const query = JSON.stringify([search, status, priority])
+  if (pageState.query !== query) setPageState({ query, page: 1 })
+  const page = pageState.query === query ? pageState.page : 1
+  const setPage = (next) => setPageState({ query, page: next })
 
   // Searching and filtering happen on the server, so they cover every task, not one page
   const load = useCallback(
@@ -51,16 +58,19 @@ export default function TaskBoard({
     setPage(Math.max(totalPages, 1))
   }
 
-  const changed = () => {
-    setEditing(null)
-    setDeleting(null)
+  const refresh = () => {
     reload()
     onChanged?.()
   }
 
-  const changeFilters = (next) => {
-    setFilters(next)
-    setPage(1)
+  async function saveEdit(values) {
+    try {
+      await updateTask(editing.id, values)
+    } catch (failure) {
+      // Deleted elsewhere: drop it from the list; the form still shows the message
+      if (failure.status === 404) refresh()
+      throw failure
+    }
   }
 
   async function changeStatus(task, nextStatus) {
@@ -72,7 +82,8 @@ export default function TaskBoard({
       setActionError(`Could not update “${task.title}”: ${failure.message}`)
     }
     setBusyId(null)
-    changed()
+    // Reload even after a failure, and leave any open dialog alone
+    refresh()
   }
 
   const filtered = Boolean(search || priority || filters.status)
@@ -88,11 +99,11 @@ export default function TaskBoard({
       </EmptyState>
     )
   } else if (!data) {
-    content = <EmptyState title="Loading tasks…" />
+    content = <EmptyState title="Loading tasks…" loading />
   } else if (tasks.length === 0) {
     content = filtered ? (
       <EmptyState title="No matching tasks" message="Try a different search or filter.">
-        <button type="button" className="button" onClick={() => changeFilters(NO_FILTERS)}>
+        <button type="button" className="button" onClick={() => setFilters(NO_FILTERS)}>
           Clear filters
         </button>
       </EmptyState>
@@ -136,7 +147,7 @@ export default function TaskBoard({
         {action}
       </header>
 
-      <TaskFilters filters={filters} onChange={changeFilters} showStatus={!fixedStatus} />
+      <TaskFilters filters={filters} onChange={setFilters} showStatus={!fixedStatus} />
 
       {actionError && (
         <p className="form-error board-error" role="alert">
@@ -149,10 +160,26 @@ export default function TaskBoard({
       {paginate && !error && <Pagination page={page} totalPages={totalPages} onChange={setPage} />}
 
       {editing && (
-        <TaskFormModal task={editing} onClose={() => setEditing(null)} onSaved={changed} />
+        <TaskFormModal
+          task={editing}
+          onSave={saveEdit}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null)
+            refresh()
+          }}
+        />
       )}
       {deleting && (
-        <DeleteTaskDialog task={deleting} onClose={() => setDeleting(null)} onDeleted={changed} />
+        <DeleteTaskDialog
+          task={deleting}
+          onDelete={() => deleteTask(deleting.id)}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null)
+            refresh()
+          }}
+        />
       )}
     </section>
   )

@@ -6,6 +6,7 @@ import StatsGrid from '../components/StatsGrid.jsx'
 import TaskBoard from '../components/TaskBoard.jsx'
 import TaskFormModal from '../components/TaskFormModal.jsx'
 import { useAuth } from '../hooks/useAuth.js'
+import { createTask } from '../services/taskService.js'
 import { formatToday, greeting } from '../utils/dates.js'
 
 export default function DashboardPage() {
@@ -38,6 +39,7 @@ export default function DashboardPage() {
 
       {adding && (
         <TaskFormModal
+          onSave={createTask}
           onClose={() => setAdding(false)}
           onSaved={() => {
             setAdding(false)

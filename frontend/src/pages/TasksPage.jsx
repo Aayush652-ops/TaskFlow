@@ -3,6 +3,7 @@ import AddTaskButton from '../components/AddTaskButton.jsx'
 import PageHeader from '../components/PageHeader.jsx'
 import TaskBoard from '../components/TaskBoard.jsx'
 import TaskFormModal from '../components/TaskFormModal.jsx'
+import { createTask } from '../services/taskService.js'
 
 export default function TasksPage() {
   const [adding, setAdding] = useState(false)
@@ -21,6 +22,7 @@ export default function TasksPage() {
 
       {adding && (
         <TaskFormModal
+          onSave={createTask}
           onClose={() => setAdding(false)}
           onSaved={() => {
             setAdding(false)

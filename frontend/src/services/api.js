@@ -57,7 +57,10 @@ export async function request(path, { method = 'GET', body, params, signal } = {
   // A proxy or host error page may not be JSON
   const data = await response.json().catch(() => null)
   if (!response.ok || !data?.success) {
-    throw new ApiError(data?.message ?? 'Something went wrong', response.status)
+    // The API always answers in JSON. A 5xx without it comes from a proxy or host that
+    // could not get an answer from the backend (Vite's dev proxy does this).
+    const fallback = response.status >= 500 ? 'Cannot reach the server' : 'Something went wrong'
+    throw new ApiError(data?.message ?? fallback, response.status)
   }
   return data
 }
